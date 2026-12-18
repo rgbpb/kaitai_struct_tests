@@ -129,12 +129,36 @@ in a temporary Ethernet pcap, loads the compiled Lua dissector with the
 runtime `LUA_PATH`, passes EtherType `0x88B5`, parses the EK packet record, and
 compares values in KST assertion order.
 
-The initial selected cases cover:
+The selected 34 cases cover:
 
-* `bits_simple`: scalar fields and the computed instance `test_if_b1`
-* `enum_0`: enum labels resolved to their raw numeric ids
-* `user_type`: fields in a nested type
-* `repeat_n_struct`: repeated nested fields, indexing, and array `.size`
+* `bits_simple`, `bits_simple_le`, and `bits_unaligned_b32_le`: scalar and
+  bit fields, both bit endiannesses, and the computed instance `test_if_b1`
+* `bits_shift_by_b32_le`, `bits_shift_by_b64_le`,
+  `bits_signed_shift_b32_le`, `bits_signed_shift_b64_le`, and
+  `bits_unaligned_b32_be`: 32- and 64-bit shifts, signed shifts, and
+  big-endian unaligned bit fields
+* `integers`, `default_big_endian`, and `default_endian_mod`: signed and
+  unsigned widths plus default and nested endianness
+* `enum_0`, `enum_1`, `enum_deep`, and `bits_enum`: top-level, nested, and
+  bit-field enums, with labels resolved to their numeric ids
+* `enum_fancy`, `enum_int_range_s`, `enum_int_range_u`,
+  `enum_long_range_u`, and `enum_negative`: additional enum layouts,
+  signed/unsigned ranges, and negative enum ids
+* `enum_deep_literals` and `enum_to_i`: enum literals and enum-to-integer
+  conversions
+* `bits_signed_res_b32_be`, `bits_signed_res_b32_le`, and
+  `bits_seq_endian_combo`: signed bit fields and mixed bit endianness
+* `expr_io_pos_bits`: bit-position expressions
+* `float_to_i`: floating-point fields and conversions
+* `non_standard`: non-standard KSY metadata
+* `user_type`: fields in a nested type; `nested_types` is intentionally not
+  included because multiple instances of the same nested class currently
+  collapse to one EK field key
+* `repeat_n_struct` and `repeat_eos_struct`: repeated nested fields, constant
+  indexing, and array `.size`
+* `hello_world`: a minimal scalar smoke test
+* `valid_short` and `valid_long`: valid-input smoke tests; these KST files have
+  no value assertions
 
 From `tests/`, regenerate these tests after publishing the compiler locally:
 
@@ -142,9 +166,31 @@ From `tests/`, regenerate these tests after publishing the compiler locally:
 mkdir -p compiled/wireshark
 ../compiler/jvm/target/universal/stage/bin/kaitai-struct-compiler \
   -t wireshark --outdir compiled/wireshark \
-  formats/bits_simple.ksy formats/enum_0.ksy \
-  formats/user_type.ksy formats/repeat_n_struct.ksy
-./spec_kst_to_all -t wireshark -f bits_simple enum_0 user_type repeat_n_struct
+  formats/bits_simple.ksy formats/bits_simple_le.ksy \
+  formats/bits_unaligned_b32_le.ksy formats/integers.ksy \
+  formats/default_big_endian.ksy formats/default_endian_mod.ksy \
+  formats/enum_0.ksy formats/enum_1.ksy formats/enum_deep.ksy \
+  formats/bits_enum.ksy formats/user_type.ksy \
+  formats/repeat_n_struct.ksy formats/repeat_eos_struct.ksy \
+  formats/hello_world.ksy formats/bits_shift_by_b32_le.ksy \
+  formats/bits_shift_by_b64_le.ksy formats/bits_signed_shift_b32_le.ksy \
+  formats/bits_signed_shift_b64_le.ksy formats/bits_unaligned_b32_be.ksy \
+  formats/enum_fancy.ksy formats/enum_int_range_s.ksy \
+  formats/enum_int_range_u.ksy formats/enum_long_range_u.ksy \
+  formats/enum_negative.ksy \
+  formats/bits_signed_res_b32_be.ksy formats/bits_signed_res_b32_le.ksy \
+  formats/bits_seq_endian_combo.ksy formats/enum_deep_literals.ksy \
+  formats/enum_to_i.ksy formats/float_to_i.ksy formats/non_standard.ksy \
+  formats/expr_io_pos_bits.ksy formats/valid_short.ksy formats/valid_long.ksy
+./spec_kst_to_all -t wireshark -f bits_simple bits_simple_le \
+  bits_unaligned_b32_le integers default_big_endian default_endian_mod \
+  enum_0 enum_1 enum_deep bits_enum user_type repeat_n_struct \
+  repeat_eos_struct hello_world bits_shift_by_b32_le bits_shift_by_b64_le \
+  bits_signed_shift_b32_le bits_signed_shift_b64_le bits_unaligned_b32_be \
+  enum_fancy enum_int_range_s enum_int_range_u enum_long_range_u enum_negative \
+  bits_signed_res_b32_be bits_signed_res_b32_le bits_seq_endian_combo \
+  enum_deep_literals enum_to_i float_to_i non_standard expr_io_pos_bits \
+  valid_short valid_long
 ./run-wireshark
 ```
 
@@ -157,12 +203,16 @@ cd ../tests
 ```
 
 The current backend supports direct field assertions, constant array indices,
-and `.size` for repeated arrays. For repeated structures, `.size` is measured
-by counting occurrences of a scalar field in the element type. Computed KST
-expressions, expected parse exceptions, and arrays without a suitable scalar
-child are not supported yet; the generator reports unsupported expressions
-instead of silently producing a misleading test. Extend these cases
-incrementally as more target coverage is added.
+and `.size` for repeated structures. Repeated-structure size is measured by
+counting occurrences of a scalar field in the element type. Computed KST
+expressions and expected parse exceptions are not supported yet; nor are
+fields that the dissector does not expose in EK output, such as some byte,
+string, and primitive-array cases. The generator reports unsupported
+expressions instead of silently producing a misleading test. Extend these
+cases incrementally as more target coverage is added.
+
+See [`wireshark-limitations.md`](wireshark-limitations.md) for the excluded
+candidate specs, observed EK output, and suspected target/compiler issues.
 
 TShark's exit code alone is not sufficient: the helper also checks for Lua
 loading errors and verifies that exactly one packet with the expected
