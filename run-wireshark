@@ -1,0 +1,5 @@
+#!/bin/sh
+
+. "$(dirname "$0")/config"
+
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s spec/wireshark -v

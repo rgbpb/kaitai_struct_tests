@@ -129,5 +129,6 @@ class TestTranslator(options: CLIOptions) {
     case "ruby" => new RubySG(testSpec, provider)
     case "rust" => new RustSG(testSpec, provider)
     case "zig" => new ZigSG(testSpec, provider)
+    case "wireshark" => new WiresharkSG(testSpec, provider)
   }
 }

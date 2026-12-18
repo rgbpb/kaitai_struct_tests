@@ -33,6 +33,7 @@ object Main extends App {
     "rust",
     "zig"
   )
+  val SUPPORTED_LANGS = ALL_LANGS :+ "wireshark"
 
   val INIT_OBJ_TYPE = "unique_top_level_container"
   val INIT_OBJ_NAME = "q1w2e3"
@@ -67,11 +68,11 @@ object Main extends App {
       } else {
         c.copy(targets = c.targets :+ x)
       }
-    } text(s"target languages (${ALL_LANGS.mkString(", ")}, default: all)") validate { x =>
-      if (ALL_LANGS.contains(x) || x == "all") {
+    } text(s"target languages (${SUPPORTED_LANGS.mkString(", ")}, default: all)") validate { x =>
+      if (SUPPORTED_LANGS.contains(x) || x == "all") {
         success
       } else {
-        failure(s"'$x' is not a valid target language; valid ones are: ${ALL_LANGS.mkString(", ")}")
+        failure(s"'$x' is not a valid target language; valid ones are: ${SUPPORTED_LANGS.mkString(", ")}")
       }
     }
 
