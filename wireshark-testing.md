@@ -129,7 +129,7 @@ in a temporary Ethernet pcap, loads the compiled Lua dissector with the
 runtime `LUA_PATH`, passes EtherType `0x88B5`, parses the EK packet record, and
 compares values in KST assertion order.
 
-The selected 34 cases cover:
+The selected 54 cases cover:
 
 * `bits_simple`, `bits_simple_le`, and `bits_unaligned_b32_le`: scalar and
   bit fields, both bit endiannesses, and the computed instance `test_if_b1`
@@ -151,6 +151,18 @@ The selected 34 cases cover:
 * `expr_io_pos_bits`: bit-position expressions
 * `float_to_i`: floating-point fields and conversions
 * `non_standard`: non-standard KSY metadata
+* `bcd_user_type_be` and `bcd_user_type_le`: BCD decoding in both
+  endiannesses, including numeric and string representations
+* `default_bit_endian_mod`: nested bit endianness overrides
+* `combine_bool`, `expr_if_int_eq`, and `expr_enum`: boolean expressions,
+  conditional comparisons, and enum-valued expressions
+* `expr_0`, `expr_1`, `expr_int_div`, `expr_mod`, and `expr_ops_parens`:
+  string, integer division/modulo, and compound expression evaluation
+* `expr_sizeof_type_0`, `expr_sizeof_type_1`, `expr_sizeof_value_0`,
+  `expr_sizeof_value_sized`, and `expr_calc_array_ops`: type/value sizes and
+  aggregate array calculations
+* `js_signed_right_shift`: signed right-shift behavior
+* `ts_packet_header`: scalar and enum fields from a transport-stream header
 * `user_type`: fields in a nested type; `nested_types` is intentionally not
   included because multiple instances of the same nested class currently
   collapse to one EK field key
@@ -159,6 +171,7 @@ The selected 34 cases cover:
 * `hello_world`: a minimal scalar smoke test
 * `valid_short` and `valid_long`: valid-input smoke tests; these KST files have
   no value assertions
+* `fixed_contents` and `meta_tags`: smoke tests without value assertions
 
 From `tests/`, regenerate these tests after publishing the compiler locally:
 
@@ -181,7 +194,16 @@ mkdir -p compiled/wireshark
   formats/bits_signed_res_b32_be.ksy formats/bits_signed_res_b32_le.ksy \
   formats/bits_seq_endian_combo.ksy formats/enum_deep_literals.ksy \
   formats/enum_to_i.ksy formats/float_to_i.ksy formats/non_standard.ksy \
-  formats/expr_io_pos_bits.ksy formats/valid_short.ksy formats/valid_long.ksy
+  formats/expr_io_pos_bits.ksy formats/valid_short.ksy formats/valid_long.ksy \
+  formats/combine_bool.ksy formats/default_bit_endian_mod.ksy \
+  formats/expr_0.ksy formats/expr_1.ksy formats/expr_if_int_eq.ksy \
+  formats/expr_sizeof_type_0.ksy formats/expr_sizeof_value_0.ksy \
+  formats/fixed_contents.ksy formats/meta_tags.ksy \
+  formats/bcd_user_type_be.ksy formats/bcd_user_type_le.ksy \
+  formats/expr_int_div.ksy formats/expr_mod.ksy formats/expr_ops_parens.ksy \
+  formats/expr_sizeof_type_1.ksy formats/expr_sizeof_value_sized.ksy \
+  formats/expr_calc_array_ops.ksy formats/expr_enum.ksy \
+  formats/js_signed_right_shift.ksy formats/ts_packet_header.ksy
 ./spec_kst_to_all -t wireshark -f bits_simple bits_simple_le \
   bits_unaligned_b32_le integers default_big_endian default_endian_mod \
   enum_0 enum_1 enum_deep bits_enum user_type repeat_n_struct \
@@ -190,7 +212,11 @@ mkdir -p compiled/wireshark
   enum_fancy enum_int_range_s enum_int_range_u enum_long_range_u enum_negative \
   bits_signed_res_b32_be bits_signed_res_b32_le bits_seq_endian_combo \
   enum_deep_literals enum_to_i float_to_i non_standard expr_io_pos_bits \
-  valid_short valid_long
+  valid_short valid_long combine_bool default_bit_endian_mod expr_0 expr_1 \
+  expr_if_int_eq expr_sizeof_type_0 expr_sizeof_value_0 fixed_contents \
+  meta_tags bcd_user_type_be bcd_user_type_le expr_int_div expr_mod \
+  expr_ops_parens expr_sizeof_type_1 expr_sizeof_value_sized \
+  expr_calc_array_ops expr_enum js_signed_right_shift ts_packet_header
 ./run-wireshark
 ```
 

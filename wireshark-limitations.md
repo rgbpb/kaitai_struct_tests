@@ -1,17 +1,17 @@
 # Wireshark Lua target: limitations and bug backlog
 
-This note records KST cases that were tried while selecting the initial
-Wireshark test suite but could not be included because the generated
-dissector or TShark EK output did not expose values in a form the translator
-could assert. It separates observed behavior from suspected causes so these
-items can be investigated in focused bug-fix sessions.
+This note records KST cases tried while expanding the Wireshark test suite
+that are not included because the generated dissector, TShark EK output, or
+translator could not validate them. It separates observed behavior from
+suspected causes so these items can be investigated in focused bug-fix
+sessions.
 
 ## Test context
 
 The observations below were made with TShark 4.6.10, the generated
 Wireshark Lua target, one Ethernet frame per fixture, EtherType `0x88B5`,
-and `-T ek`. Candidate KST sources remain in `tests/spec/ks`; their generated
-Python tests were removed from the selected suite after they failed.
+and `-T ek`. Candidate KST sources remain in `tests/spec/ks`; generated
+Python tests for failed candidates are not in the selected suite.
 
 ## Target/compiler issues
 
@@ -63,10 +63,12 @@ types, encoded TVB bytes, and decoded string values is a plausible cause, but
 the exact point of failure has not been isolated. Check both TShark diagnostics
 and PDML output before changing the mapping.
 
-### WS-04: Lazy instances are not traversed by TShark
+### WS-04: Some instances are not traversed by TShark
 
-**Candidates:** [`fixed_struct.kst`](spec/ks/fixed_struct.kst) and
-[`position_abs.kst`](spec/ks/position_abs.kst).
+**Candidates:** [`fixed_struct.kst`](spec/ks/fixed_struct.kst),
+[`position_abs.kst`](spec/ks/position_abs.kst),
+[`instance_std.kst`](spec/ks/instance_std.kst), and
+[`expr_io_ternary.kst`](spec/ks/expr_io_ternary.kst).
 
 **Observed:** The KST assertions access scalar fields through `hdr`, but
 TShark's EK protocol field map was empty. In the KSY, `hdr` is a user-type
@@ -75,7 +77,8 @@ root `_read()` is empty, and the `hdr` getter parses the nested header lazily.
 TShark only runs the generated parser; it does not evaluate KST assertion
 paths, so the instance is never accessed and its fields are not added to the
 tree. In `position_abs`, the nested instance field `index.entry` is likewise
-absent from EK output.
+absent from EK output. `instance_std.header` and the computed IO-size fields
+in `expr_io_ternary` were also absent.
 
 This is a target coverage/semantics question: decide whether the dissector
 should eagerly expose such instances, and how to do so without changing
@@ -85,7 +88,9 @@ Kaitai's lazy-instance behavior unexpectedly.
 
 ### WS-05: Identical nested class fields lose instance-path identity
 
-**Candidate:** [`nested_types.kst`](spec/ks/nested_types.kst).
+**Candidates:** [`nested_types.kst`](spec/ks/nested_types.kst),
+[`integers_min_max.kst`](spec/ks/integers_min_max.kst), and
+[`cast_to_top.kst`](spec/ks/cast_to_top.kst).
 
 **Observed:** The KST distinguishes `one.typed_at_root.value_b` from
 `two.value_b`. EK exposes both under the same type-derived key,
@@ -93,6 +98,10 @@ Kaitai's lazy-instance behavior unexpectedly.
 The generated ProtoField abbreviation is based on class and member names,
 not the path by which each instance was reached. The current KST translator
 therefore cannot select the individual values for these two non-array paths.
+`integers_min_max` returned both `unsigned_min.u1` and `unsigned_max.u1` under
+one EK key as `["0", "255"]`; `cast_to_top` returned the nested
+`header.code` value under the root `code` key. Both observations fit the same
+field-key/path collision.
 
 This may be addressed in the KST adapter by retaining more tree context or
 mapping occurrence order, or in the target by making instance paths
@@ -139,16 +148,19 @@ the target's script-argument registration and module-import behavior needing
 coordination; imported modules should not require top-level registration
 arguments or register duplicate protocols.
 
-### WS-09: Computed enum instance field is absent
+### WS-09: Some computed instance fields are absent
 
-**Candidate:** [`enum_of_value_inst.kst`](spec/ks/enum_of_value_inst.kst).
+**Candidates:** [`enum_of_value_inst.kst`](spec/ks/enum_of_value_inst.kst),
+[`combine_enum.kst`](spec/ks/combine_enum.kst), and
+[`expr_array.kst`](spec/ks/expr_array.kst).
 
 **Observed:** Assertions for earlier fields pass, but the expected
-`pet_4` field is absent from EK output. The cause is not yet isolated; compare
-the generated instance evaluation and tree-addition code with the exposed
-`pet_3` field.
+`pet_4` field is absent from EK output. `combine_enum.enum_u4_u2` and the
+computed aggregate fields in `expr_array` were also absent. The cause is not
+yet isolated; compare instance evaluation and tree-addition behavior with
+computed fields that are exposed successfully.
 
-## Translator comparison limitation
+## Translator assertion limitations
 
 ### WS-10: Floating-point assertions use exact equality
 
@@ -160,11 +172,46 @@ exactly. This is a KST translator/helper limitation rather than evidence of
 incorrect dissector decoding. Add a comparison tolerance consistent with the
 other Kaitai KST translators before including this candidate.
 
+### WS-11: Byte-valued fields are not normalized from EK text
+
+**Candidates:** [`bits_byte_aligned.kst`](spec/ks/bits_byte_aligned.kst),
+[`default_endian_expr_is_be.kst`](spec/ks/default_endian_expr_is_be.kst),
+[`default_endian_expr_is_le.kst`](spec/ks/default_endian_expr_is_le.kst),
+[`default_endian_expr_inherited.kst`](spec/ks/default_endian_expr_inherited.kst),
+and [`expr_if_int_ops.kst`](spec/ks/expr_if_int_ops.kst).
+
+**Observed:** EK represented byte values as hexadecimal text such as `"4b"`
+or `"49:49"`, while generated Python tests compared them with `bytes`
+objects. The fields were present, but the helper did not normalize this EK
+representation to KST byte expectations. Fix normalization before treating
+these cases as target decoding failures.
+
+### WS-12: Expected null values generate invalid Python tests
+
+**Candidates:** [`if_struct.kst`](spec/ks/if_struct.kst),
+[`if_values.kst`](spec/ks/if_values.kst), and
+[`if_instances.kst`](spec/ks/if_instances.kst).
+
+**Observed:** Generated tests refer to `self.null`, which is not defined, and
+raise `AttributeError` before comparing any field. The translator needs to
+emit Python `None` (and the helper must define how an absent conditional field
+is represented) for KST `null` expectations.
+
+### WS-13: Byte-string field value differs from the KST expectation
+
+**Candidate:** [`bytes_pad_term_empty.kst`](spec/ks/bytes_pad_term_empty.kst).
+
+**Observed:** The KST expects an empty padded byte string, but EK returned a
+colon-delimited sequence containing bytes from later input. Unlike WS-11,
+this is not only a Python-vs-EK representation mismatch: the reported field
+value itself does not match the expected empty value. Investigate the
+generated field's range and the target's byte-field emission.
+
 ## Not included in the selected suite
 
 These are known test gaps, not claims that the corresponding KSY features are
-unsupported in every form. The 34 passing tests and regeneration workflow are
+unsupported in every form. The 54 passing tests and regeneration workflow are
 listed in [`wireshark-testing.md`](wireshark-testing.md). Prioritize the
 confirmed target emission issues (WS-01 and WS-02), then investigate the
 64-bit numeric errors (WS-06 and WS-07), imported-module registration (WS-08),
-and isolate string/lazy-instance behavior before expanding coverage.
+computed instances (WS-09), and translator/helper gaps (WS-11 and WS-12).
