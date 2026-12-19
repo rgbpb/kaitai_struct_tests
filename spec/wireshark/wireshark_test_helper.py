@@ -150,10 +150,10 @@ def assert_field_count(testcase, fields: dict, key: str, expected: int) -> None:
 def _normalize(actual, expected):
     """Convert EK values to the basic Python type used by a KST expectation.
 
-    EK commonly encodes integers as decimal strings and represents booleans
-    as JSON booleans. Lists are normalized element by element when their
-    lengths match; other values are left unchanged for the unittest
-    comparison.
+    EK commonly encodes integers as decimal strings, represents booleans as
+    JSON booleans, emits bytes as colon-separated hexadecimal text, and
+    collapses a one-occurrence repeated field to a scalar. Normalize these
+    forms to the basic Python types used by the KST expectation.
     """
     if isinstance(expected, bool):
         if isinstance(actual, bool):
@@ -171,10 +171,14 @@ def _normalize(actual, expected):
         if isinstance(actual, bool):
             raise AssertionError(f"Expected a floating-point EK value, got {actual!r}")
         return float(actual)
-    elif (
-        isinstance(expected, list)
-        and isinstance(actual, list)
-        and len(actual) == len(expected)
-    ):
-        return [_normalize(value, target) for value, target in zip(actual, expected)]
+    elif isinstance(expected, bytes) and isinstance(actual, str):
+        try:
+            return bytes.fromhex(actual.replace(":", " "))
+        except ValueError as error:
+            raise AssertionError(f"Expected hexadecimal EK bytes, got {actual!r}") from error
+    elif isinstance(expected, list):
+        if not isinstance(actual, list) and len(expected) == 1:
+            actual = [actual]
+        if isinstance(actual, list) and len(actual) == len(expected):
+            return [_normalize(value, target) for value, target in zip(actual, expected)]
     return actual
