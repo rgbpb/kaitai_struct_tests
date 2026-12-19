@@ -82,7 +82,8 @@ def run_tshark(spec_id: str, fixture_name: str) -> dict:
             text=True,
         )
 
-    if result.returncode != 0 or "Lua: Error" in result.stderr + result.stdout:
+    output = result.stderr + result.stdout
+    if result.returncode != 0 or "Lua Error" in output or "Lua: Error" in output:
         raise RuntimeError(
             "TShark failed while loading or running the generated dissector:\n"
             f"{result.stderr}\n{result.stdout}"
