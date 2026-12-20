@@ -1,7 +1,7 @@
 package io.kaitai.struct.testtranslator.specgenerators
 
 import io.kaitai.struct.{ClassTypeProvider, RuntimeConfig}
-import io.kaitai.struct.datatype.DataType.{ArrayType, UserType}
+import io.kaitai.struct.datatype.DataType.{ArrayType, CalcFloatType, FloatMultiType, UserType}
 import io.kaitai.struct.exprlang.Ast
 import io.kaitai.struct.format.ClassSpec
 import io.kaitai.struct.languages.{LuaCompiler, PythonCompiler}
@@ -10,7 +10,7 @@ import io.kaitai.struct.translators.PythonTranslator
 
 class WiresharkSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
   importList.add("import unittest")
-  importList.add("from wireshark_test_helper import assert_field, assert_field_count, run_tshark")
+  importList.add("from wireshark_test_helper import assert_field, assert_field_approx, assert_field_count, run_tshark")
 
   private val translator = new PythonTranslator(provider, importList, RuntimeConfig())
   private val className = PythonCompiler.type2class(spec.id)
@@ -43,7 +43,10 @@ class WiresharkSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGener
           out.puts(s"assert_field_count(self, fields, ${pythonString(ref.key)}, $expected)")
         } else {
           val index = ref.index.map(i => s", index = $i").getOrElse("")
-          out.puts(s"assert_field(self, fields, ${pythonString(ref.key)}, $expected$index)")
+          // Floating-point values pass through TShark's decimal formatting
+          // (e.g. f4 1.2345 is shown as 1.23450005), so exact equality is wrong.
+          val assertFn = if (isFloatExpr(check.expected)) "assert_field_approx" else "assert_field"
+          out.puts(s"$assertFn(self, fields, ${pythonString(ref.key)}, $expected$index)")
         }
       case TestException(_, _) =>
         throw new UnsupportedOperationException("Wireshark KST tests do not support expected exceptions yet")
@@ -55,6 +58,12 @@ class WiresharkSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGener
     out.dec
     out.dec
   }
+
+  private def isFloatExpr(expr: Ast.expr): Boolean =
+    translator.detectType(expr) match {
+      case CalcFloatType | _: FloatMultiType => true
+      case _ => false
+    }
 
   private def expectedExpr(expr: Ast.expr): String = expr match {
     case Ast.expr.EnumByLabel(enumName, label, inType) =>

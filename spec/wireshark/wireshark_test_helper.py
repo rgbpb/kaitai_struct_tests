@@ -134,6 +134,36 @@ def assert_field(testcase, fields: dict, key: str, expected, index: Optional[int
     testcase.assertEqual(_normalize(value, expected), expected, f"field {key}")
 
 
+def assert_field_approx(
+    testcase, fields: dict, key: str, expected: float, index: Optional[int] = None,
+    delta: float = 1e-6,
+) -> None:
+    """Compare a floating-point EK field with a KST expected value.
+
+    TShark formats floats as decimal text (an ``f4`` holding 1.2345 appears as
+    ``1.23450005``), so exact equality cannot hold for values that are not
+    exactly representable in binary. The comparison uses an absolute tolerance
+    of ``delta``, like the other Kaitai Struct language test generators.
+    """
+    value = fields.get(key, MISSING)
+    if value is MISSING:
+        testcase.fail(f"Wireshark field {key!r} is absent")
+
+    if index is not None:
+        if isinstance(value, list):
+            if index >= len(value):
+                testcase.fail(
+                    f"Wireshark field {key!r} has {len(value)} occurrences, cannot select {index}"
+                )
+            value = value[index]
+        elif index != 0:
+            testcase.fail(f"Wireshark field {key!r} has only one occurrence, cannot select {index}")
+
+    testcase.assertAlmostEqual(
+        _normalize(value, float(expected)), float(expected), delta=delta, msg=f"field {key}"
+    )
+
+
 def assert_field_count(testcase, fields: dict, key: str, expected: int) -> None:
     """Assert how many times a field occurred in the EK protocol layer.
 
