@@ -1,178 +1,182 @@
 # Wireshark Lua target: limitations and bug backlog
 
-This note records KST cases tried while expanding the Wireshark test suite
-that are not included because the generated dissector, TShark EK output, or
-translator could not validate them. It separates observed behavior from
-suspected causes so these items can be investigated in focused bug-fix
-sessions.
+This note records KST cases tried while expanding the Wireshark test suite,
+including items that have since been fixed and remaining open limitations.
+It separates observed behavior from suspected causes so remaining items can be
+investigated in focused bug-fix sessions.
 
 ## Test context
 
-The observations below were made with TShark 4.6.10, the generated
+The observations below were verified with TShark 4.6.10, the generated
 Wireshark Lua target, one Ethernet frame per fixture, EtherType `0x88B5`,
-and `-T ek`. Candidate KST sources remain in `tests/spec/ks`; generated
-Python tests for failed candidates are not in the selected suite.
+and `-T pdml` (the current KST test helper switched from `-T ek` to `-T pdml`
+so nested paths and repeated structures are preserved). Candidate KST sources
+remain in `tests/spec/ks`; unpromoted or failing candidates are not in the
+100-test selected suite under `tests/spec/wireshark/`.
 
 ## Target/compiler issues
 
-### WS-01: Repeated primitive fields are added as whole arrays
+### WS-01: Repeated primitive fields were added as whole arrays (fixed)
 
 **Candidates:** [`repeat_eos_u4.kst`](spec/ks/repeat_eos_u4.kst) and
 [`repeat_n_strz.kst`](spec/ks/repeat_n_strz.kst).
 
 **Observed:**
 
-* `repeat_eos_u4` produced an empty protocol field map; the `numbers.size` and
-  `numbers[index]` assertions could not find `numbers`.
+* `repeat_eos_u4` previously produced an empty protocol field map; the
+  `numbers.size` and `numbers[index]` assertions could not find `numbers`.
 * `repeat_n_strz` exposed `qty`, but not the repeated `lines` values.
 
-The generated Lua registers the repeated field, but passes the complete
-`self.numbers` or `self.lines` table to `tree:add(...)`, including from inside
-the repetition loop. Wireshark needs the current scalar/string element at each
-occurrence. This is a likely target compiler bug in repeated-field emission.
-Inspect [`WiresharkLuaCompiler.scala`](../compiler/shared/src/main/scala/io/kaitai/struct/languages/WiresharkLuaCompiler.scala)
-and the repeat assignment/debug hooks when fixing it.
+The generated Lua used to pass the complete `self.numbers` or `self.lines`
+table to `tree:add(...)` instead of adding each scalar/string occurrence.
+This compiler bug has been fixed. Both `repeat_eos_u4` and `repeat_n_strz`
+pass in the 100-test selected suite.
 
-### WS-02: Switch-valued fields are not added to the protocol tree
+### WS-02: Switch-valued fields were not added to the protocol tree (fixed)
 
 **Candidate:** [`switch_integers.kst`](spec/ks/switch_integers.kst).
 
-**Observed:** EK contained the repeated `opcode.code` values
-`["1", "2", "4", "8"]`, but no `opcode.body` values. The generated Lua reads
-`body` for each switch case but does not register or add a corresponding
-ProtoField. `attrDebugEnd` currently skips `SwitchType`, which appears to be
-the direct cause. This prevents KST assertions on switch values from being
-checked.
+**Original observation:** EK contained the repeated `opcode.code` values
+`["1", "2", "4", "8"]`, but no `opcode.body` values, so the first `body`
+assertion failed.
 
-### WS-03: Some decoded string fields are missing from EK output
+**Resolution and verification:** The compiler fix exposes the switch-valued
+`body` fields, and `test_switch_integers` passes in the 100-test selected
+suite.
+
+### WS-03: Some decoded string fields were missing from EK output (fixed)
 
 **Candidates:** [`term_strz.kst`](spec/ks/term_strz.kst) and
 [`str_encodings.kst`](spec/ks/str_encodings.kst).
 
-**Observed:**
+**Original observations:**
 
 * `term_strz` produced an empty protocol field map, despite generated Lua
   registering and adding `s1`, `s2`, and `s3`.
 * `str_encodings` exposed `str1` and `str2`, plus length fields through
   `len_of_3`; `str3`, `str4`, and `len_of_4` were absent.
 
-The generated target currently maps `StrType` to `STRINGZ`. The `term_strz`
-fixture uses `|` and `@` terminators rather than NUL, while `str_encodings`
-uses ASCII, UTF-8, Shift_JIS, and IBM437. A mismatch between Wireshark field
-types, encoded TVB bytes, and decoded string values is a plausible cause, but
-the exact point of failure has not been isolated. Check both TShark diagnostics
-and PDML output before changing the mapping.
+**Resolution and verification:** The compiler emits string fields as
+`ftypes.STRING`, correcting the Wireshark field type used for decoded strings.
+`test_term_strz` and `test_str_encodings` both pass in the 100-test selected
+suite, including the non-NUL terminators in `term_strz` and the ASCII, UTF-8,
+Shift_JIS, and IBM437 fields in `str_encodings`.
 
-### WS-04: Some instances are not traversed by TShark
+### WS-04: Some instances were not traversed by TShark (fixed)
 
 **Candidates:** [`fixed_struct.kst`](spec/ks/fixed_struct.kst),
 [`position_abs.kst`](spec/ks/position_abs.kst),
 [`instance_std.kst`](spec/ks/instance_std.kst), and
 [`expr_io_ternary.kst`](spec/ks/expr_io_ternary.kst).
 
-**Observed:** The KST assertions access scalar fields through `hdr`, but
-TShark's EK protocol field map was empty. In the KSY, `hdr` is a user-type
-instance at position zero; there are no top-level `seq` fields. The generated
-root `_read()` is empty, and the `hdr` getter parses the nested header lazily.
-TShark only runs the generated parser; it does not evaluate KST assertion
-paths, so the instance is never accessed and its fields are not added to the
-tree. In `position_abs`, the nested instance field `index.entry` is likewise
-absent from EK output. `instance_std.header` and the computed IO-size fields
-in `expr_io_ternary` were also absent.
+**Original observation:** Lazy instances (`hdr` in `fixed_struct`,
+`index.entry` in `position_abs`, `header` in `instance_std`) were not
+traversed when `_read()` had no direct reference to them, and
+`expr_io_ternary` failed with `calling 'add' on bad self (string expected, got table)`.
 
-This is a target coverage/semantics question: decide whether the dissector
-should eagerly expose such instances, and how to do so without changing
-Kaitai's lazy-instance behavior unexpectedly.
+**Resolution and verification:** The compiler now exposes instance fields in
+the dissector tree and handles `expr_io_ternary`. All four tests
+(`test_fixed_struct`, `test_position_abs`, `test_instance_std`, and
+`test_expr_io_ternary`) are included in the 100-test selected suite and pass.
 
-## EK/KST path limitation
+## Tree/path limitations
 
-### WS-05: Identical nested class fields lose instance-path identity
+### WS-05: Cast-to-top instance path is absent from PDML (partially fixed)
 
 **Candidates:** [`nested_types.kst`](spec/ks/nested_types.kst),
 [`integers_min_max.kst`](spec/ks/integers_min_max.kst), and
 [`cast_to_top.kst`](spec/ks/cast_to_top.kst).
 
-**Observed:** The KST distinguishes `one.typed_at_root.value_b` from
-`two.value_b`. EK exposes both under the same type-derived key,
-`nested_types_NestedTypes_SubtypeB_value_b`, with values `["80", "67"]`.
-The generated ProtoField abbreviation is based on class and member names,
-not the path by which each instance was reached. The current KST translator
-therefore cannot select the individual values for these two non-array paths.
-`integers_min_max` returned both `unsigned_min.u1` and `unsigned_max.u1` under
-one EK key as `["0", "255"]`; `cast_to_top` returned the nested
-`header.code` value under the root `code` key. Both observations fit the same
-field-key/path collision.
+**Resolution for `nested_types` and `integers_min_max`:** Switching the test
+helper from `-T ek` to `-T pdml` preserves the packet tree hierarchy, so
+identical nested class fields no longer collapse into a single flat key.
+Generating and running `test_nested_types` and `test_integers_min_max` with
+the PDML helper both pass (not yet added to `tests/spec/wireshark/`).
 
-This may be addressed in the KST adapter by retaining more tree context or
-mapping occurrence order, or in the target by making instance paths
-distinguishable. Evaluate against PDML before choosing an approach; EK's
-flattened keys may not carry enough information for every nested path.
+**Remaining failure (`cast_to_top`):** `test_cast_to_top` still fails with
+`AssertionError: ['header_casted'] matches 0 items, expected one`. In
+`cast_to_top`, `header_casted` is a cast/computed instance rather than a
+separate subtree in PDML, so the PDML path lookup `["header_casted", "code"]`
+does not find a `header_casted` node.
 
 ## Numeric edge cases
 
-### WS-06: Signed 64-bit maximum is reported as the minimum
+### WS-06: Signed 64-bit maximum was reported as the minimum (fixed)
 
 **Candidate:** [`enum_long_range_s.kst`](spec/ks/enum_long_range_s.kst).
 
-**Observed:** The KST expects `f7` (`long_max`) to equal
-`9223372036854775807`; EK reports `-9223372036854775808`. Other assertions in
-the candidate passed. This points to an overflow or signed conversion issue
-at the `Int64` boundary. The exact conversion step (Kaitai runtime, generated
-Lua, or Wireshark field handling) has not yet been isolated.
+**Original observation:** `f7` (`long_max`, expected `9223372036854775807`)
+was reported as `-9223372036854775808`.
 
-### WS-07: Unaligned 64-bit field loses integer precision
+**Resolution and verification:** Fixed in the compiler's `Int64`/`UInt64`
+handling in `tree:add`. `test_enum_long_range_s` is included in the 100-test
+selected suite and passes.
 
-**Candidate:** [`bits_unaligned_b64_be.kst`](spec/ks/bits_unaligned_b64_be.kst).
+### WS-07: Unaligned 64-bit field lost integer precision (fixed)
 
-**Observed:** The KST expects field `b` to equal
-`15670070570729969769`; EK reports `15670070570729969664`. This is consistent
-with precision loss while a 64-bit bit value passes through a Lua number
-before conversion to Wireshark's `UInt64`. Trace the bit-reading and
-`UInt64` conversion path and confirm whether the runtime can preserve this
-value without using an imprecise Lua number.
+**Candidates:** [`bits_unaligned_b64_be.kst`](spec/ks/bits_unaligned_b64_be.kst)
+and [`type_int_unary_op.kst`](spec/ks/type_int_unary_op.kst).
 
-The same precision loss was observed in
-[`type_int_unary_op.kst`](spec/ks/type_int_unary_op.kst): expected
-`4706543082108963651`, reported `4706543082108963840`.
+**Original observation:** 64-bit values above `2^53` lost precision when
+passing through Lua numbers before conversion to Wireshark's `UInt64`
+(`15670070570729969769` became `15670070570729969664`;
+`4706543082108963651` became `4706543082108963840`).
+
+**Resolution and verification:** Fixed in the compiler's `Int64`/`UInt64`
+handling. Both `test_bits_unaligned_b64_be` and `test_type_int_unary_op` pass
+when generated and run against the current compiler and PDML helper (not yet
+added to `tests/spec/wireshark/`).
+
+## Module imports and computed fields
 
 ### WS-08: Imported dissectors fail during registration
 
 **Candidates:** [`enum_import_seq.kst`](spec/ks/enum_import_seq.kst) and
 [`enum_to_i_class_border_1.kst`](spec/ks/enum_to_i_class_border_1.kst).
 
-**Observed:** `enum_import_seq` fails while loading the imported
-`enum_deep.lua`, which expects the EtherType argument supplied only to the
-top-level script. `enum_to_i_class_border_1` fails to load because imported
-dissectors attempt to register duplicate `Proto` descriptions. This points to
-the target's script-argument registration and module-import behavior needing
-coordination; imported modules should not require top-level registration
-arguments or register duplicate protocols.
+**Observed:**
 
-### WS-09: Some computed instance fields are absent
+* `enum_import_seq` fails while loading the imported `enum_deep.lua`:
+  `enum_deep.lua:100: expected an integer EtherType from 0x0600 to 0xFFFF`
+  because `require("enum_deep")` passes the module name string as `...` rather
+  than a numeric EtherType.
+* `enum_to_i_class_border_1` fails while loading because `enum_to_i_class_border_1`
+  requires `enum_to_i_class_border_2`, which requires `enum_to_i_class_border_1`
+  again and triggers `Proto_new: there cannot be two protocols with the same description`.
+
+Imported modules should guard top-level `Proto`/EtherType registration so they
+can be loaded via `require()` without colliding or expecting a top-level
+EtherType vararg.
+
+### WS-09: Some computed enum instance fields fail at runtime
 
 **Candidates:** [`enum_of_value_inst.kst`](spec/ks/enum_of_value_inst.kst),
 [`combine_enum.kst`](spec/ks/combine_enum.kst), and
 [`expr_array.kst`](spec/ks/expr_array.kst).
 
-**Observed:** Assertions for earlier fields pass, but the expected
-`pet_4` field is absent from EK output. `combine_enum.enum_u4_u2` and the
-computed aggregate fields in `expr_array` were also absent. The cause is not
-yet isolated; compare instance evaluation and tree-addition behavior with
-computed fields that are exposed successfully.
+**Resolution for `expr_array`:** `test_expr_array` now passes when generated
+and run against the current compiler and PDML helper (not yet added to
+`tests/spec/wireshark/`).
 
-## Translator assertion limitations
+**Remaining failures (`enum_of_value_inst` and `combine_enum`):** Both fail
+at runtime in TShark with a Lua error during `_read()`:
+`calling 'add' on bad self (number expected, got table)` (in
+`enum_of_value_inst.lua:71` after adding `pet_1`, `pet_2`, and `pet_3`, and
+in `combine_enum.lua:61` after adding `enum_u4` and `enum_u2`). Compare how
+computed enum instances are passed to `tree:add` against working enum
+expressions.
 
-### WS-10: Floating-point assertions use exact equality
+## Translator assertion and byte/repeat fixes
+
+### WS-10: Floating-point assertions used exact equality (fixed)
 
 **Candidate:** [`floating_points.kst`](spec/ks/floating_points.kst).
 
-**Observed:** KST expects `1.2345`, while EK reports `1.23450005`; the
-candidate fails because the generated Python assertion compares floats
-exactly. This is a KST translator/helper limitation rather than evidence of
-incorrect dissector decoding. Add a comparison tolerance consistent with the
-other Kaitai KST translators before including this candidate.
+**Resolution and verification:** `WiresharkSG.scala` now emits
+`assert_path_approx` (using `delta=1e-6` in `wireshark_test_helper.py`).
+`test_floating_points` is included in the 100-test selected suite and passes.
 
-### WS-11: Byte-valued fields are not normalized from EK text
+### WS-11: Byte-valued fields normalization (fixed)
 
 **Candidates:** [`bits_byte_aligned.kst`](spec/ks/bits_byte_aligned.kst),
 [`default_endian_expr_is_be.kst`](spec/ks/default_endian_expr_is_be.kst),
@@ -180,38 +184,64 @@ other Kaitai KST translators before including this candidate.
 [`default_endian_expr_inherited.kst`](spec/ks/default_endian_expr_inherited.kst),
 and [`expr_if_int_ops.kst`](spec/ks/expr_if_int_ops.kst).
 
-**Observed:** EK represented byte values as hexadecimal text such as `"4b"`
-or `"49:49"`, while generated Python tests compared them with `bytes`
-objects. The fields were present, but the helper did not normalize this EK
-representation to KST byte expectations. Fix normalization before treating
-these cases as target decoding failures.
+**Resolution and verification:** `wireshark_test_helper.py` normalizes
+colon-separated hexadecimal byte text to `bytes`. All five candidates pass
+when generated and run with the current compiler and PDML helper (not yet
+added to `tests/spec/wireshark/`).
 
-### WS-12: Expected null values generate invalid Python tests
+### WS-12: Expected null values generated invalid Python tests (fixed)
 
 **Candidates:** [`if_struct.kst`](spec/ks/if_struct.kst),
 [`if_values.kst`](spec/ks/if_values.kst), and
 [`if_instances.kst`](spec/ks/if_instances.kst).
 
-**Observed:** Generated tests refer to `self.null`, which is not defined, and
-raise `AttributeError` before comparing any field. The translator needs to
-emit Python `None` (and the helper must define how an absent conditional field
-is represented) for KST `null` expectations.
+**Resolution and verification:** `WiresharkSG.scala` now translates KST
+`null` expectations to `assert_path_count(self, tree, ..., 0)`. All three
+tests (`test_if_struct`, `test_if_values`, and `test_if_instances`) are
+included in the 100-test selected suite and pass.
 
-### WS-13: Byte-string field value differs from the KST expectation
+### WS-13: Byte-string field value differed from the KST expectation (fixed)
 
 **Candidate:** [`bytes_pad_term_empty.kst`](spec/ks/bytes_pad_term_empty.kst).
 
-**Observed:** The KST expects an empty padded byte string, but EK returned a
-colon-delimited sequence containing bytes from later input. Unlike WS-11,
-this is not only a Python-vs-EK representation mismatch: the reported field
-value itself does not match the expected empty value. Investigate the
-generated field's range and the target's byte-field emission.
+**Resolution and verification:** Fixed in the compiler's substream and byte
+array length handling. `test_bytes_pad_term_empty` is included in the
+100-test selected suite and passes.
 
-## Not included in the selected suite
+### WS-14: Other repeat modes (fixed)
 
-These are known test gaps, not claims that the corresponding KSY features are
-unsupported in every form. The 54 passing tests and regeneration workflow are
-listed in [`wireshark-testing.md`](wireshark-testing.md). Prioritize the
-confirmed target emission issues (WS-01 and WS-02), then investigate the
-64-bit numeric errors (WS-06 and WS-07), imported-module registration (WS-08),
-computed instances (WS-09), and translator/helper gaps (WS-11 and WS-12).
+**Candidates:** [`repeat_until_complex.kst`](spec/ks/repeat_until_complex.kst),
+[`repeat_n_term_struct.kst`](spec/ks/repeat_n_term_struct.kst),
+[`repeat_until_term_struct.kst`](spec/ks/repeat_until_term_struct.kst),
+[`repeat_n_term_bytes.kst`](spec/ks/repeat_n_term_bytes.kst),
+[`repeat_until_term_bytes.kst`](spec/ks/repeat_until_term_bytes.kst),
+[`repeat_n_bytes_pad_term.kst`](spec/ks/repeat_n_bytes_pad_term.kst), and
+[`repeat_until_bytes_pad_term.kst`](spec/ks/repeat_until_bytes_pad_term.kst).
+
+**Resolution and verification:** With the compiler's byte/substream fixes and
+the switch to `-T pdml`, all seven candidates now pass:
+
+* `repeat_n_term_bytes`, `repeat_until_term_bytes`, `repeat_n_bytes_pad_term`,
+  and `repeat_until_bytes_pad_term` are included in the 100-test selected
+  suite and pass.
+* `repeat_until_complex`, `repeat_n_term_struct`, and
+  `repeat_until_term_struct` pass when generated and run with the current
+  compiler and PDML helper (not yet added to `tests/spec/wireshark/`).
+
+## Summary of remaining gaps
+
+The 100 passing tests in the selected suite and the regeneration workflow are
+listed in [`wireshark-testing.md`](wireshark-testing.md). Remaining open
+failures from this backlog are:
+
+* **WS-05 (`cast_to_top`):** cast instance `header_casted` has no PDML node.
+* **WS-08 (`enum_import_seq`, `enum_to_i_class_border_1`):** imported
+  dissector `Proto`/EtherType registration conflicts.
+* **WS-09 (`enum_of_value_inst`, `combine_enum`):** Lua `calling 'add' on bad self (number expected, got table)` runtime error on computed enum fields.
+
+In addition, several newly passing candidates verified above (`nested_types`,
+`integers_min_max`, `bits_unaligned_b64_be`, `type_int_unary_op`,
+`expr_array`, `bits_byte_aligned`, `default_endian_expr_is_be`,
+`default_endian_expr_is_le`, `default_endian_expr_inherited`, `expr_if_int_ops`,
+`repeat_until_complex`, `repeat_n_term_struct`, and `repeat_until_term_struct`)
+can be promoted into `tests/spec/wireshark/` when ready.
