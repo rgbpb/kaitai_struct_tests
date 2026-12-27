@@ -1,0 +1,39 @@
+id: value_instance_switch
+data: switch_opcodes.bin
+asserts:
+  - actual: entries[0].alias
+    expected: '"foobar"'
+  - actual: entries[1].alias
+    expected: 0x42
+  - actual: entries[3].alias
+    expected: '""'
+  - actual: number_via_path
+    expected: 0x42
+  - actual: string_via_path
+    expected: '"foobar"'
+  - actual: empty_string_via_path
+    expected: '""'
+  - actual: obj.alias.as<value_instance_switch::rec>.value
+    expected: 0x42
+  - actual: obj_via_path.as<value_instance_switch::rec>.value
+    expected: 0x42
+  - actual: mixed_obj.alias
+    expected: '"foobar"'
+  - actual: sized.alias
+    expected: '[0x42]'
+  - actual: widths.alias
+    expected: 0x42
+  - actual: repeated.alias.size
+    expected: 2
+  - actual: repeated.alias[0].as<value_instance_switch::rec2>.value
+    expected: 0x42
+  - actual: repeated.alias[1].as<value_instance_switch::rec>.value
+    expected: 0x49
+  - actual: repeated.second.as<value_instance_switch::rec>.value
+    expected: 0x49
+  - actual: repeated_mixed.alias.size
+    expected: 2
+  - actual: repeated_mixed.alias[1]
+    expected: 0x49
+  - actual: enum_or_string
+    expected: 0x42
