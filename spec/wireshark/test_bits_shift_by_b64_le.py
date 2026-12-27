@@ -2,6 +2,7 @@
 
 import unittest
 from wireshark_test_helper import assert_path, assert_path_approx, assert_path_count, run_tshark_tree
+from wireshark_test_helper import assert_tshark_exception
 
 class TestBitsShiftByB64Le(unittest.TestCase):
     def test_bits_shift_by_b64_le(self):

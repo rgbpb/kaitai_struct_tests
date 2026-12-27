@@ -2,6 +2,7 @@
 
 import unittest
 from wireshark_test_helper import assert_path, assert_path_approx, assert_path_count, run_tshark_tree
+from wireshark_test_helper import assert_tshark_exception
 
 class TestSwitchManualStrElse(unittest.TestCase):
     def test_switch_manual_str_else(self):

@@ -2,6 +2,7 @@
 
 import unittest
 from wireshark_test_helper import assert_path, assert_path_approx, assert_path_count, run_tshark_tree
+from wireshark_test_helper import assert_tshark_exception
 
 class TestTermU1Val(unittest.TestCase):
     def test_term_u1_val(self):
