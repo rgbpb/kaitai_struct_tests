@@ -10,6 +10,7 @@ import io.kaitai.struct.translators.PythonTranslator
 class WiresharkSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
   importList.add("import unittest")
   importList.add("from wireshark_test_helper import assert_path, assert_path_approx, assert_path_count, run_tshark_tree")
+  importList.add("from wireshark_test_helper import assert_tshark_exception")
 
   private val translator = new PythonTranslator(provider, importList, RuntimeConfig())
   private val className = PythonCompiler.type2class(spec.id)
@@ -18,39 +19,53 @@ class WiresharkSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGener
   override def indentStr: String = "    "
 
   override def run(): Unit = {
-    if (spec.exception.isDefined)
-      throw new UnsupportedOperationException("Wireshark KST tests do not support expected parse exceptions yet")
+    spec.exception.foreach { expected =>
+      if (expected.exception.name != "EndOfStreamError")
+        throw new UnsupportedOperationException(
+          s"Wireshark KST tests do not support expected ${expected.exception.name} parse exceptions yet"
+        )
+    }
 
     out.puts
     out.puts(s"class Test$className(unittest.TestCase):")
     out.inc
     out.puts(s"def test_${spec.id}(self):")
     out.inc
-    out.puts(s"tree = run_tshark_tree(${pythonString(spec.id)}, ${pythonString(spec.data)})")
 
-    spec.asserts.foreach {
-      case check: TestEquals if isNullExpr(check.expected) =>
-        // `null` is not a literal of the KS expression language: it parses as
-        // a Name and must never reach detectType()/translate().
-        // In a dissector "null" means "nothing was added to the tree".
-        out.puts(s"assert_path_count(self, tree, ${path(check.actual)}, 0)")
-      case check: TestEquals =>
-        val expected = expectedExpr(check.expected)
-        check.actual match {
-          case Ast.expr.Attribute(array, attr) if isSizeOfArray(check.actual) =>
-            out.puts(s"assert_path_count(self, tree, ${path(array)}, $expected)")
-          case _ =>
-            // Floating-point values pass through TShark's decimal formatting
-            // (e.g. f4 1.2345 is shown as 1.23450005), so exact equality is wrong.
-            val assertFn = if (isFloatExpr(check.expected)) "assert_path_approx" else "assert_path"
-            out.puts(s"$assertFn(self, tree, ${path(check.actual)}, $expected)")
+    spec.exception match {
+      case Some(expected) =>
+        val message = expected.message.map(msg => translator.translate(Ast.expr.Str(msg))).getOrElse("None")
+        out.puts(
+          s"assert_tshark_exception(self, ${pythonString(spec.id)}, ${pythonString(spec.data)}, " +
+            s"${pythonString(expected.exception.name)}, $message)"
+        )
+      case None =>
+        out.puts(s"tree = run_tshark_tree(${pythonString(spec.id)}, ${pythonString(spec.data)})")
+
+        spec.asserts.foreach {
+          case check: TestEquals if isNullExpr(check.expected) =>
+            // `null` is not a literal of the KS expression language: it parses as
+            // a Name and must never reach detectType()/translate().
+            // In a dissector "null" means "nothing was added to the tree".
+            out.puts(s"assert_path_count(self, tree, ${path(check.actual)}, 0)")
+          case check: TestEquals =>
+            val expected = expectedExpr(check.expected)
+            check.actual match {
+              case Ast.expr.Attribute(array, attr) if isSizeOfArray(check.actual) =>
+                out.puts(s"assert_path_count(self, tree, ${path(array)}, $expected)")
+              case _ =>
+                // Floating-point values pass through TShark's decimal formatting
+                // (e.g. f4 1.2345 is shown as 1.23450005), so exact equality is wrong.
+                val assertFn = if (isFloatExpr(check.expected)) "assert_path_approx" else "assert_path"
+                out.puts(s"$assertFn(self, tree, ${path(check.actual)}, $expected)")
+            }
+          case TestException(_, _) =>
+            throw new UnsupportedOperationException("Wireshark KST tests do not support expected exceptions yet")
         }
-      case TestException(_, _) =>
-        throw new UnsupportedOperationException("Wireshark KST tests do not support expected exceptions yet")
-    }
 
-    if (spec.asserts.isEmpty)
-      out.puts("pass")
+        if (spec.asserts.isEmpty)
+          out.puts("pass")
+    }
 
     out.dec
     out.dec

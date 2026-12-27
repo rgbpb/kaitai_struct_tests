@@ -4,6 +4,8 @@ Each generated ``test_*.py`` calls :func:`run_tshark_tree` once to run its
 compiled Lua dissector against the KST fixture and obtain that protocol's
 subtree from TShark's ``-T pdml`` output. It then calls :func:`assert_path`,
 :func:`assert_path_approx` or :func:`assert_path_count` for each KST assertion.
+Expected ``EndOfStreamError`` cases use :func:`assert_tshark_exception` to
+check TShark's PDML error detail.
 
 PDML keeps the packet tree, so a KST path such as ``records1[0].value`` can be
 followed literally. (EK output can't be used for this: it merges all fields of
@@ -16,6 +18,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from typing import Optional
 import xml.etree.ElementTree as ET
 
 
@@ -24,12 +27,12 @@ REPOSITORY_DIR = TESTS_DIR.parent
 ETHERTYPE = 0x88B5
 
 
-def _tshark_pdml(spec_id: str, fixture_name: str) -> str:
+def _tshark_pdml(spec_id: str, fixture_name: str, allow_lua_error: bool = False) -> str:
     """Run the compiled dissector on a fixture and return TShark's PDML output.
 
     Raises:
         RuntimeError: If the compiled dissector is missing or TShark reports a
-            Lua error.
+            Lua error, unless ``allow_lua_error`` is set.
     """
     compiler_output = TESTS_DIR / "compiled" / "wireshark" / f"{spec_id}.lua"
     if not compiler_output.is_file():
@@ -70,13 +73,27 @@ def _tshark_pdml(spec_id: str, fixture_name: str) -> str:
         )
 
     output = result.stderr + result.stdout
-    if result.returncode != 0 or "Lua Error" in output or "Lua: Error" in output:
+    has_lua_error = "Lua Error" in output or "Lua: Error" in output
+    if result.returncode != 0 or (has_lua_error and not allow_lua_error):
         raise RuntimeError(
             "TShark failed while loading or running the generated dissector:\n"
             f"{result.stderr}\n{result.stdout}"
         )
 
     return result.stdout
+
+
+def _parse_pdml(stdout: str) -> list:
+    """Parse TShark's PDML packet list, preserving literal tabs and newlines."""
+    stdout = re.sub(
+        r'="[^"<]*"',
+        lambda m: m[0].replace("\t", "&#9;").replace("\n", "&#10;").replace("\r", "&#13;"),
+        stdout,
+    )
+    try:
+        return ET.fromstring(stdout).findall("packet")
+    except ET.ParseError as error:
+        raise RuntimeError(f"TShark emitted invalid PDML: {error}\n{stdout}") from error
 
 
 def run_tshark_tree(spec_id: str, fixture_name: str) -> ET.Element:
@@ -91,17 +108,7 @@ def run_tshark_tree(spec_id: str, fixture_name: str) -> ET.Element:
             protocol is absent.
     """
     stdout = _tshark_pdml(spec_id, fixture_name)
-    # TShark writes newlines and tabs literally into attributes, which an XML
-    # parser would turn into spaces; escape them to keep string values intact.
-    stdout = re.sub(
-        r'="[^"<]*"',
-        lambda m: m[0].replace("\t", "&#9;").replace("\n", "&#10;").replace("\r", "&#13;"),
-        stdout,
-    )
-    try:
-        packets = ET.fromstring(stdout).findall("packet")
-    except ET.ParseError as error:
-        raise RuntimeError(f"TShark emitted invalid PDML: {error}\n{stdout}") from error
+    packets = _parse_pdml(stdout)
     if len(packets) != 1:
         raise RuntimeError(f"Expected one packet in TShark output, found {len(packets)}")
 
@@ -109,6 +116,45 @@ def run_tshark_tree(spec_id: str, fixture_name: str) -> ET.Element:
     if protocol is None:
         raise RuntimeError(f"Dissector protocol {spec_id!r} is missing from TShark output")
     return protocol
+
+
+def assert_tshark_exception(
+    testcase,
+    spec_id: str,
+    fixture_name: str,
+    exception_type: str,
+    expected_message: Optional[str],
+) -> None:
+    """Assert that TShark reports the expected Kaitai parse exception.
+
+    Wireshark reports Lua exceptions as PDML expert fields rather than Python
+    exceptions. The Lua runtime represents EndOfStreamError with an error
+    message, so match its message shape when the KST has no exact message.
+    """
+    error_patterns = {
+        "EndOfStreamError": re.compile(
+            r"(?:requested \d+ bytes, but only \d+ bytes available|"
+            r"end of stream reached, but no terminator .+ found)"
+        ),
+    }
+    pattern = error_patterns.get(exception_type)
+    if pattern is None:
+        testcase.fail(f"Unsupported expected Wireshark exception type: {exception_type}")
+
+    packets = _parse_pdml(_tshark_pdml(spec_id, fixture_name, allow_lua_error=True))
+    testcase.assertEqual(len(packets), 1, f"expected one packet for {spec_id}")
+    packet = packets[0]
+    testcase.assertIsNotNone(
+        packet.find(f"proto[@name='{spec_id}']"),
+        f"dissector protocol {spec_id!r} is missing from TShark output",
+    )
+
+    errors = packet.findall(".//field[@name='_ws.lua.error']")
+    testcase.assertEqual(len(errors), 1, f"expected one Lua parse error for {spec_id}")
+    error_detail = errors[0].get("showname", "")
+    testcase.assertRegex(error_detail, pattern)
+    if expected_message is not None:
+        testcase.assertIn(expected_message, error_detail)
 
 
 def _member_name(node: ET.Element) -> str:
