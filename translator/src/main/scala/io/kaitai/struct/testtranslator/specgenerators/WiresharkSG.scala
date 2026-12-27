@@ -8,6 +8,16 @@ import io.kaitai.struct.testtranslator.{Main, TestEquals, TestException, TestSpe
 import io.kaitai.struct.translators.PythonTranslator
 
 class WiresharkSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGenerator {
+  private val supportedParseExceptions = Set(
+    "EndOfStreamError",
+    "ValidationNotEqualError",
+    "ValidationLessThanError",
+    "ValidationGreaterThanError",
+    "ValidationNotAnyOfError",
+    "ValidationNotInEnumError",
+    "ValidationExprError"
+  )
+
   importList.add("import unittest")
   importList.add("from wireshark_test_helper import assert_path, assert_path_approx, assert_path_count, run_tshark_tree")
   importList.add("from wireshark_test_helper import assert_tshark_exception")
@@ -20,7 +30,7 @@ class WiresharkSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGener
 
   override def run(): Unit = {
     spec.exception.foreach { expected =>
-      if (expected.exception.name != "EndOfStreamError")
+      if (!supportedParseExceptions.contains(expected.exception.name))
         throw new UnsupportedOperationException(
           s"Wireshark KST tests do not support expected ${expected.exception.name} parse exceptions yet"
         )

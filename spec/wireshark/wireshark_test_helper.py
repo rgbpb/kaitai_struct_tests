@@ -128,14 +128,22 @@ def assert_tshark_exception(
     """Assert that TShark reports the expected Kaitai parse exception.
 
     Wireshark reports Lua exceptions as PDML expert fields rather than Python
-    exceptions. The Lua runtime represents EndOfStreamError with an error
-    message, so match its message shape when the KST has no exact message.
+    exceptions. Match the target's error text for the expected exception type;
+    some validation errors include a value-specific message instead of a type.
     """
     error_patterns = {
         "EndOfStreamError": re.compile(
             r"(?:requested \d+ bytes, but only \d+ bytes available|"
             r"end of stream reached, but no terminator .+ found)"
         ),
+        "ValidationNotEqualError": re.compile(
+            r": not equal, expected .*, but got .*$"
+        ),
+        "ValidationLessThanError": re.compile(r": ValidationLessThanError$"),
+        "ValidationGreaterThanError": re.compile(r": ValidationGreaterThanError$"),
+        "ValidationNotAnyOfError": re.compile(r": ValidationNotAnyOfError$"),
+        "ValidationNotInEnumError": re.compile(r": ValidationNotInEnumError$"),
+        "ValidationExprError": re.compile(r": ValidationExprError$"),
     }
     pattern = error_patterns.get(exception_type)
     if pattern is None:
