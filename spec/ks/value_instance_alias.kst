@@ -1,0 +1,21 @@
+id: value_instance_alias
+data: fixed_struct.bin
+asserts:
+  - actual: bytes_alias
+    expected: '[0x50, 0x41, 0x43, 0x4b]'
+  - actual: bytes_literal
+    expected: '[0x01, 0x00, 0xff]'
+  - actual: bytes_if
+    expected: '[0x50, 0x41, 0x43, 0x4b]'
+  - actual: bytes_absent
+    expected: 'null'
+  - actual: empty_alias
+    expected: '[].as<bytes>'
+  - actual: wrapper.data_alias
+    expected: '[0xff, 0xff]'
+  - actual: wrapper_alias.data
+    expected: '[0xff, 0xff]'
+  - actual: unknown_enum_alias
+    expected: 0x2d
+  - actual: known_enum_alias
+    expected: value_instance_alias::color::one
