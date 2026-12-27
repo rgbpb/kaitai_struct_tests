@@ -1,0 +1,35 @@
+id: value_instance_array
+data: fixed_struct.bin
+asserts:
+  - actual: numbers_alias.size
+    expected: 2
+  - actual: numbers_alias[0]
+    expected: 0x50
+  - actual: numbers_alias[1]
+    expected: 0x41
+  - actual: int_literal.size
+    expected: 3
+  - actual: int_literal[1]
+    expected: 1000
+  - actual: int_literal[2]
+    expected: -1
+  - actual: float_literal[1]
+    expected: 2.5
+  - actual: str_literal[1]
+    expected: '"cd"'
+  - actual: letters_alias.size
+    expected: 2
+  - actual: letters_alias[1]
+    expected: value_instance_array::letter::k
+  - actual: chunks_alias[0]
+    expected: '[0x2d, 0x31]'
+  - actual: records_alias.size
+    expected: 2
+  - actual: records_alias[1].code
+    expected: 0x41
+  - actual: records_literal[0].code
+    expected: 0x41
+  - actual: records_literal[1].code
+    expected: 0x50
+  - actual: nothing_alias.size
+    expected: 0
