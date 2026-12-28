@@ -3,6 +3,10 @@
 . "$(dirname "$0")/config"
 
 TARGET="${1:-all}"
+WIRESHARK_REGISTRATION_OPTIONS=
+if [ "$TARGET" = wireshark ] || [ "$TARGET" = all ]; then
+	WIRESHARK_REGISTRATION_OPTIONS="--wireshark-table=ethertype --wireshark-pattern=0x88b5"
+fi
 
 if [ "$TARGET" = all ]; then
     OUTPUT_DIR="$FORMATS_COMPILED_DIR"
@@ -25,6 +29,7 @@ mkdir -p "$OUTPUT_DIR"
 	--go-package test_formats \
 	--nim-module "kaitai_struct_nim_runtime" \
 	--nim-opaque "../../tests/spec/nim/opaque/" \
+	$WIRESHARK_REGISTRATION_OPTIONS \
 	"$FORMATS_KSY_DIR"/*.ksy || :
 
 if [ "$TARGET" = java ] || [ "$TARGET" = all ]; then

@@ -24,7 +24,6 @@ import xml.etree.ElementTree as ET
 
 TESTS_DIR = Path(__file__).resolve().parents[2]
 REPOSITORY_DIR = TESTS_DIR.parent
-ETHERTYPE = 0x88B5
 
 
 def _tshark_pdml(spec_id: str, fixture_name: str, allow_lua_error: bool = False) -> str:
@@ -62,8 +61,6 @@ def _tshark_pdml(spec_id: str, fixture_name: str, allow_lua_error: bool = False)
                 str(pcap),
                 "-X",
                 f"lua_script:{compiler_output}",
-                "-X",
-                f"lua_script1:0x{ETHERTYPE:04x}",
                 "-T",
                 "pdml",
             ],
