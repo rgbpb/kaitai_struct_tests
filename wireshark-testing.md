@@ -14,11 +14,12 @@ dissector to the current directory:
 python3 spec/wireshark/gen_pcap_from_fixture.py \
   src/fixed_struct.bin fixed_struct.pcap
 ../compiler/jvm/target/universal/stage/bin/kaitai-struct-compiler \
-  -t wireshark formats/bits_simple.ksy
+  -t wireshark --wireshark-table ethertype --wireshark-pattern 0x88b5 \
+  formats/bits_simple.ksy
 mkdir -p /tmp/ks-lua-root
 ln -sfn "$PWD/../runtime/lua" /tmp/ks-lua-root/kaitai_runtime
 LUA_PATH="/tmp/ks-lua-root/?.lua;;" tshark -r fixed_struct.pcap \
-  -X lua_script:./bits_simple.lua -X lua_script1:0x88b5 -V
+  -X lua_script:./bits_simple.lua -V
 ```
 
 The same flow works for `bits_enum.ksy` by substituting its KSY and generated
@@ -28,10 +29,10 @@ both formats.
 `spec/wireshark/gen_pcap_from_fixture.py` takes the fixture and capture output
 paths as arguments. It writes a classic pcap with Ethernet link type, the
 fixed local experimental EtherType `0x88B5`, and the fixture bytes as the
-Ethernet payload. The same value must be passed to the dissector with
-TShark's `lua_script1` argument. Keep the fixture payload unchanged and
-avoid padding it: a dissector that reads to end-of-stream could otherwise
-see extra bytes.
+Ethernet payload. Generate the dissector with
+`--wireshark-table ethertype --wireshark-pattern 0x88b5` to register it for
+that EtherType. Keep the fixture payload unchanged and avoid padding it: a
+dissector that reads to end-of-stream could otherwise see extra bytes.
 
 The generated dissector requires the Kaitai Lua runtime under the
 `kaitai_runtime` module namespace (e.g. `require("kaitai_runtime.kaitaistruct")`).
@@ -85,16 +86,14 @@ cluttering the top level:
 >   runs before `kaitai_runtime/init.lua`. Each generated dissector adds its own
 >   directory to `package.path` itself.
 > - When Wireshark auto-loads a plugin from `plugins/` via `require()`, Lua
->   passes the module name string as `...`. The existing `arg_ethertype = ...`
->   check in generated dissectors currently expects either `nil` or an integer
->   EtherType, so auto-loading a dissector directly from `plugins/` triggers an
->   assertion error until that check ignores non-numeric module-name varargs.
+>   passes the module name string as `...`. Generated dissectors no longer
+>   consume chunk varargs; configure their registration at compile time with
+>   `--wireshark-table` and `--wireshark-pattern`.
 
-The Wireshark compiler reads the first `-X lua_scriptN:` value as the
-dissector's EtherType argument. If present, it overrides any static
-`ethertype` registration in `meta: -x-wireshark:`; other explicit
-registrations remain. Without an argument, static metadata is used as before.
-TShark supplies the script argument as a top-level Lua chunk vararg.
+The compiler options `--wireshark-table` and `--wireshark-pattern` register
+the generated dissector in the selected table. Supplying both replaces all
+registrations in `meta: -x-wireshark:`; without them, static metadata is used
+as before.
 
 Use `-V` for a human-readable smoke test. Do not rely on TShark's exit status
 alone: Lua script load errors can be printed even when TShark exits
@@ -113,7 +112,7 @@ The Wireshark test helper uses TShark's PDML output (`-T pdml`):
 
 ```sh
 LUA_PATH="/tmp/ks-lua-root/?.lua;;" tshark -r fixed_struct.pcap \
-  -X lua_script:./bits_simple.lua -X lua_script1:0x88b5 -T pdml
+  -X lua_script:./bits_simple.lua -T pdml
 ```
 
 PDML is Wireshark's XML packet-details output. It preserves the hierarchical
@@ -131,7 +130,7 @@ with full 64-bit integer precision.
 
 ```sh
 tshark -r fixed_struct.pcap \
-  -X lua_script:./bits_simple.lua -X lua_script1:0x88b5 -T ek
+  -X lua_script:./bits_simple.lua -T ek
 ```
 
 `-T ek` was previously used by the test helper. It emits a JSON index record
@@ -175,80 +174,6 @@ assertion order using `assert_path`, `assert_path_approx`, and
 `assert_path_count`. The helper normalizes booleans, integers, floats,
 colon-separated hexadecimal byte strings, and singleton repeated fields.
 
-The selected 100 cases cover:
-
-* `bits_simple`, `bits_simple_le`, and `bits_unaligned_b32_le`: scalar and
-  bit fields, both bit endiannesses, and the computed instance `test_if_b1`
-* `bits_shift_by_b32_le`, `bits_shift_by_b64_le`,
-  `bits_signed_shift_b32_le`, `bits_signed_shift_b64_le`, and
-  `bits_unaligned_b32_be`: 32- and 64-bit shifts, signed shifts, and
-  big-endian unaligned bit fields
-* `integers`, `default_big_endian`, and `default_endian_mod`: signed and
-  unsigned widths plus default and nested endianness
-* `enum_0`, `enum_1`, `enum_deep`, and `bits_enum`: top-level, nested, and
-  bit-field enums, with labels resolved to their numeric ids
-* `enum_fancy`, `enum_int_range_s`, `enum_int_range_u`,
-  `enum_long_range_s`, `enum_long_range_u`, and `enum_negative`: additional
-  enum layouts, signed/unsigned 32- and 64-bit ranges, and negative enum ids
-* `enum_deep_literals` and `enum_to_i`: enum literals and enum-to-integer
-  conversions
-* `bits_signed_res_b32_be`, `bits_signed_res_b32_le`, and
-  `bits_seq_endian_combo`: signed bit fields and mixed bit endianness
-* `expr_io_pos_bits` and `expr_io_ternary`: bit-position and ternary IO
-  expressions
-* `floating_points` and `float_to_i`: floating-point fields (checked with
-  tolerance via `assert_path_approx`) and conversions
-* `non_standard`: non-standard KSY metadata
-* `bcd_user_type_be` and `bcd_user_type_le`: BCD decoding in both
-  endiannesses, including numeric and string representations
-* `default_bit_endian_mod`: nested bit endianness overrides
-* `combine_bool`, `expr_if_int_eq`, and `expr_enum`: boolean expressions,
-  conditional comparisons, and enum-valued expressions
-* `expr_0`, `expr_1`, `expr_int_div`, `expr_mod`, and `expr_ops_parens`:
-  string, integer division/modulo, and compound expression evaluation
-* `expr_sizeof_type_0`, `expr_sizeof_type_1`, `expr_sizeof_value_0`,
-  `expr_sizeof_value_sized`, and `expr_calc_array_ops`: type/value sizes and
-  aggregate array calculations
-* `js_signed_right_shift`: signed right-shift behavior
-* `ts_packet_header`: scalar and enum fields from a transport-stream header
-* `user_type`, `fixed_struct`, `position_abs`, and `instance_std`: nested
-  user types and lazy/positioned instances
-* `if_struct`, `if_values`, and `if_instances`: conditional fields and `null`
-  expectations (verified via `assert_path_count(..., 0)`)
-* `bytes_eos_pad_term`, `bytes_pad_term`, `bytes_pad_term_empty`,
-  `bytes_pad_term_roundtrip`, `struct_pad_term`, `term_bytes`, `term_bytes2`,
-  `term_bytes3`, `term_struct`, `term_struct2`, and `term_struct3`: padded
-  and terminated byte strings and structures
-* `process_bytes_pad_term`, `process_repeat_usertype`,
-  `process_repeat_usertype_dynarg_xor`, `process_struct_pad_term`, and
-  `process_to_user`: `process:` transformations on bytes, structures, and
-  repeated user types
-* `repeat_n_struct` and `repeat_eos_struct`: repeated nested fields, constant
-  indexing, and array `.size`
-* `repeat_eos_u4` and `repeat_n_strz`: repeated primitive integers and strings
-* `repeat_eos_bits_b1` and `repeat_eos_bits_b4`: end-of-stream repetitions of
-  1-bit and 4-bit values
-* `repeat_until_s4`: signed values repeated until a sentinel, followed by a
-  string field
-* `repeat_until_sized` and `repeat_until_calc_array_type`: repeat-until records
-  with fixed-size record parsing
-* `instance_in_repeat_until`: a repeat-until condition that evaluates a
-  computed instance
-* `repeat_n_strz_double`: repeated NUL-terminated strings in two adjacent
-  repeated fields
-* `repeat_eos_term_bytes`, `repeat_n_term_bytes`, `repeat_until_term_bytes`,
-  `repeat_eos_bytes_pad`, `repeat_eos_bytes_pad_term`, `repeat_n_bytes_pad`,
-  `repeat_n_bytes_pad_term`, `repeat_until_bytes_pad`, and
-  `repeat_until_bytes_pad_term`: repeated byte fields with padding and
-  terminators
-* `switch_integers`: switch-valued fields in repeated records
-* `term_strz` and `str_encodings`: terminated strings and strings using
-  ASCII, UTF-8, Shift_JIS, and IBM437
-* `hello_world`: a minimal scalar smoke test
-* `valid_short` and `valid_long`: valid-input smoke tests; these KST files have
-  no value assertions
-* `fixed_contents` and `meta_tags`: smoke tests without value assertions
-
 From `tests/`, rebuild dissectors and regenerate the selected tests after
 publishing compiler changes locally:
 
@@ -277,11 +202,19 @@ cd ../tests
 ```
 
 The current backend supports direct field assertions, nested user-type paths,
-constant array indices, `.size` for repeated fields (`assert_path_count`),
-floating-point tolerance (`assert_path_approx`), and `null` expectations
-(`assert_path_count(..., 0)`). Expected parse exceptions, non-constant array
-indices, and computed KST expressions are not supported yet. The generator
-reports unsupported expressions instead of silently producing a misleading test.
+constant array indices, bytes length and indexing, string length, integer
+`.to_s`, and parsed substream size. Repeated-field `.size` uses
+`assert_path_count`; floating-point values use `assert_path_approx`; `null`
+expectations use `assert_path_count(..., 0)`. Expected `EndOfStreamError` and
+validation parse exceptions are generated as calls to
+`assert_tshark_exception`, which checks the Lua error reported in TShark's
+PDML output against the KST exception type and optional message. Other
+expected parse exception types, non-constant array indices, direct assertions
+on constructor parameters, and computed KST expressions are not supported
+yet. The generator reports unsupported cases instead of silently producing a
+misleading test. Arbitrary computed KST expressions are not evaluated by the
+PDML helper; only the listed projections are supported.
+
 Extend these cases incrementally as more target coverage is added.
 
 See [`wireshark-limitations.md`](wireshark-limitations.md) for the excluded
@@ -290,6 +223,14 @@ candidate specs, observed behavior, and remaining target/compiler issues.
 TShark's exit code alone is not sufficient: the helper also checks for Lua
 loading errors and verifies that exactly one packet with the expected
 protocol layer was produced.
+
+KSY files with `ks-debug: true` are currently not supported by the Wireshark
+target. This compiler mode disables automatic parsing, while the generated
+top-level dissector currently only constructs the object and does not invoke
+`_read()` explicitly. Such dissectors can therefore produce an empty protocol
+subtree without parsing the fixture or reporting parse errors. See
+[`wireshark-limitations.md`](wireshark-limitations.md) for the affected EOF
+bit-field cases.
 
 Useful repository references:
 
