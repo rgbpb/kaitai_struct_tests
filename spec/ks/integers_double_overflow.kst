@@ -15,5 +15,5 @@ asserts:
     expected: '"-9007199254740993"'
   - actual: signed_unsafe_pos_be.to_s
     expected: '"9007199254740993"'
-  - actual: signed_unsafe_pos_be.to_s
+  - actual: signed_unsafe_pos_le.to_s
     expected: '"9007199254740993"'
