@@ -194,9 +194,53 @@ def _path_value(testcase, tree: ET.Element, path: list, expected):
     return _normalize(values[0], expected)
 
 
+def _single_node(testcase, tree: ET.Element, path: list) -> ET.Element:
+    nodes = _find(testcase, tree, path)
+    if len(nodes) != 1:
+        testcase.fail(f"{path} matches {len(nodes)} items, expected one")
+    return nodes[0]
+
+
 def assert_path(testcase, tree: ET.Element, path: list, expected) -> None:
     """Compare the value at a KST path; a list matches a repeated field."""
     testcase.assertEqual(_path_value(testcase, tree, path, expected), expected, f"path {path}")
+
+
+def assert_path_bytes_size(testcase, tree: ET.Element, path: list, expected: int) -> None:
+    """Compare the byte length recorded for one PDML bytes field."""
+    node = _single_node(testcase, tree, path)
+    testcase.assertIsNotNone(node.get("size"), f"{path} has no PDML size")
+    testcase.assertEqual(int(node.get("size")), expected, f"byte length at {path}")
+
+
+def assert_path_bytes_index(
+    testcase, tree: ET.Element, path: list, index: int, expected: int,
+) -> None:
+    """Compare one zero-based byte from a PDML bytes field."""
+    node = _single_node(testcase, tree, path)
+    raw_value = node.get("value")
+    if raw_value is None:
+        testcase.fail(f"{path} has no raw PDML byte value")
+    try:
+        value = bytes.fromhex(raw_value)
+    except ValueError as error:
+        testcase.fail(f"{path} has invalid PDML byte value {raw_value!r}: {error}")
+    if index < 0 or index >= len(value):
+        testcase.fail(f"byte index {index} is out of range for {path} (length {len(value)})")
+    testcase.assertEqual(value[index], expected, f"byte {index} at {path}")
+
+
+def assert_path_string_length(testcase, tree: ET.Element, path: list, expected: int) -> None:
+    """Compare the character count of a PDML string field."""
+    node = _single_node(testcase, tree, path)
+    testcase.assertEqual(len(node.get("show", "")), expected, f"string length at {path}")
+
+
+def assert_path_io_size(testcase, tree: ET.Element, path: list, expected: int) -> None:
+    """Compare a parsed subtree's byte span, used for a Kaitai stream's size."""
+    node = _single_node(testcase, tree, path)
+    testcase.assertIsNotNone(node.get("size"), f"{path} has no PDML size")
+    testcase.assertEqual(int(node.get("size")), expected, f"stream size at {path}")
 
 
 def assert_path_approx(

@@ -1,7 +1,17 @@
 package io.kaitai.struct.testtranslator.specgenerators
 
 import io.kaitai.struct.{ClassTypeProvider, RuntimeConfig}
-import io.kaitai.struct.datatype.DataType.{ArrayType, CalcFloatType, FloatMultiType, UserType}
+import io.kaitai.struct.datatype.DataType.{
+  ArrayType,
+  BytesType,
+  CalcFloatType,
+  FloatMultiType,
+  IntType,
+  KaitaiStreamType,
+  OwnedKaitaiStreamType,
+  StrType,
+  UserType
+}
 import io.kaitai.struct.exprlang.Ast
 import io.kaitai.struct.languages.PythonCompiler
 import io.kaitai.struct.testtranslator.{Main, TestEquals, TestException, TestSpec}
@@ -19,7 +29,10 @@ class WiresharkSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGener
   )
 
   importList.add("import unittest")
-  importList.add("from wireshark_test_helper import assert_path, assert_path_approx, assert_path_count, run_tshark_tree")
+  importList.add(
+    "from wireshark_test_helper import assert_path, assert_path_approx, assert_path_bytes_index, " +
+      "assert_path_bytes_size, assert_path_count, assert_path_io_size, assert_path_string_length, run_tshark_tree"
+  )
   importList.add("from wireshark_test_helper import assert_tshark_exception")
 
   private val translator = new PythonTranslator(provider, importList, RuntimeConfig())
@@ -58,6 +71,29 @@ class WiresharkSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGener
             // a Name and must never reach detectType()/translate().
             // In a dissector "null" means "nothing was added to the tree".
             out.puts(s"assert_path_count(self, tree, ${path(check.actual)}, 0)")
+          case check: TestEquals if bytesIndex(check.actual).isDefined =>
+            val (value, index) = bytesIndex(check.actual).get
+            out.puts(
+              s"assert_path_bytes_index(self, tree, ${path(value)}, $index, ${expectedExpr(check.expected)})"
+            )
+          case check: TestEquals if bytesLength(check.actual).isDefined =>
+            val value = bytesLength(check.actual).get
+            out.puts(
+              s"assert_path_bytes_size(self, tree, ${path(value)}, ${expectedExpr(check.expected)})"
+            )
+          case check: TestEquals if stringLength(check.actual).isDefined =>
+            val value = stringLength(check.actual).get
+            out.puts(
+              s"assert_path_string_length(self, tree, ${path(value)}, ${expectedExpr(check.expected)})"
+            )
+          case check: TestEquals if ioSize(check.actual).isDefined =>
+            val value = ioSize(check.actual).get
+            out.puts(
+              s"assert_path_io_size(self, tree, ${path(value)}, ${expectedExpr(check.expected)})"
+            )
+          case check: TestEquals if integerToString(check.actual).isDefined =>
+            val value = integerToString(check.actual).get
+            out.puts(s"assert_path(self, tree, ${path(value)}, ${expectedExpr(check.expected)})")
           case check: TestEquals =>
             val expected = expectedExpr(check.expected)
             check.actual match {
@@ -91,6 +127,51 @@ class WiresharkSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGener
       attr.name == "size" && translator.detectType(v).isInstanceOf[ArrayType]
     case _ => false
   }
+
+  private def bytesLength(expr: Ast.expr): Option[Ast.expr] = expr match {
+    case Ast.expr.Attribute(value, attr)
+      if Set("size", "length").contains(attr.name) &&
+        translator.detectType(value).isInstanceOf[BytesType] =>
+      Some(value)
+    case _ => None
+  }
+
+  private def bytesIndex(expr: Ast.expr): Option[(Ast.expr, Int)] = expr match {
+    case Ast.expr.Subscript(value, idx) if translator.detectType(value).isInstanceOf[BytesType] =>
+      Some((value, constantIndex(idx, expr)))
+    case _ => None
+  }
+
+  private def stringLength(expr: Ast.expr): Option[Ast.expr] = expr match {
+    case Ast.expr.Attribute(value, attr)
+      if attr.name == "length" && translator.detectType(value).isInstanceOf[StrType] =>
+      Some(value)
+    case _ => None
+  }
+
+  private def ioSize(expr: Ast.expr): Option[Ast.expr] = expr match {
+    case Ast.expr.Attribute(
+          stream @ Ast.expr.Attribute(value, ioAttr),
+          sizeAttr
+        ) if ioAttr.name == "_io" && sizeAttr.name == "size" =>
+      translator.detectType(stream) match {
+        case KaitaiStreamType | OwnedKaitaiStreamType => Some(value)
+        case _ => None
+      }
+    case _ => None
+  }
+
+  private def integerToString(expr: Ast.expr): Option[Ast.expr] = expr match {
+    case Ast.expr.Attribute(value, attr)
+      if attr.name == "to_s" && translator.detectType(value).isInstanceOf[IntType] =>
+      Some(value)
+    case _ => None
+  }
+
+  private def constantIndex(index: Ast.expr, wholeExpr: Ast.expr): Int =
+    index.evaluateIntConst.filter(_.isValidInt).map(_.toInt).getOrElse {
+      throw new IllegalArgumentException(s"Non-constant array index in KST assertion for ${spec.id}: $wholeExpr")
+    }
 
   private def isFloatExpr(expr: Ast.expr): Boolean =
     translator.detectType(expr) match {
@@ -138,9 +219,7 @@ class WiresharkSG(spec: TestSpec, provider: ClassTypeProvider) extends SpecGener
       pathSteps(value)
 
     case Ast.expr.Subscript(value, idx) =>
-      val index = idx.evaluateIntConst.filter(_.isValidInt).map(_.toInt).getOrElse {
-        throw new IllegalArgumentException(s"Non-constant array index in KST assertion for ${spec.id}: $expr")
-      }
+      val index = constantIndex(idx, expr)
       pathSteps(value) :+ index.toString
 
     case _ =>
