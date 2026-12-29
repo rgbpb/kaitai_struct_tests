@@ -93,6 +93,21 @@ def _parse_pdml(stdout: str) -> list:
         raise RuntimeError(f"TShark emitted invalid PDML: {error}\n{stdout}") from error
 
 
+def _check_filter_names(spec_id: str, protocol: ET.Element) -> None:
+    """Check that every field's display filter name starts with its protocol's name.
+
+    Opaque types are dissectors of their own that the compiled file ``require``s,
+    so their fields carry their own prefix.
+    """
+    lua = (TESTS_DIR / "compiled" / "wireshark" / f"{spec_id}.lua").read_text()
+    required = re.findall(r'^require\("([^"]+)"\)$', lua, re.MULTILINE)
+    prefixes = tuple(f"{name}." for name in [spec_id, *required])
+    for field in protocol.iter("field"):
+        name = field.get("name", "")
+        if name and not name.startswith("_ws.") and not name.startswith(prefixes):
+            raise AssertionError(f"Filter name {name!r} lacks the prefix {spec_id + '.'!r}")
+
+
 def run_tshark_tree(spec_id: str, fixture_name: str) -> ET.Element:
     """Run a compiled dissector against one fixture and return its PDML element.
 
@@ -112,6 +127,7 @@ def run_tshark_tree(spec_id: str, fixture_name: str) -> ET.Element:
     protocol = packets[0].find(f"proto[@name='{spec_id}']")
     if protocol is None:
         raise RuntimeError(f"Dissector protocol {spec_id!r} is missing from TShark output")
+    _check_filter_names(spec_id, protocol)
     return protocol
 
 
