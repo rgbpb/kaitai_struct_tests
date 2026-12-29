@@ -7,23 +7,6 @@ below come from an earlier full KST sweep; they are observations to verify
 when investigating a specific case, not a claim that every case was retested
 after later changes.
 
-## WS-08: Cyclic imports register a duplicate protocol
-
-**Candidate:** [`enum_to_i_class_border_1.kst`](spec/ks/enum_to_i_class_border_1.kst).
-
-**Observed:** `enum_to_i_class_border_1` imports
-`enum_to_i_class_border_2`, which imports `enum_to_i_class_border_1` again.
-Loading the second module attempts to create a `Proto` with the same
-description and TShark reports:
-
-```text
-Proto_new: there cannot be two protocols with the same description
-```
-
-Imported modules need to be loadable through `require()` without performing
-top-level protocol registration. Keep registration associated with the
-top-level dissector instead of running it for every imported module.
-
 ## KST test-generation gaps
 
 * `default_endian_expr_exception` expects `UndecidedEndiannessError`, which
@@ -87,13 +70,8 @@ These failures were reported by the earlier full sweep:
 
 ## Other observed TShark/runtime errors
 
-These cases were reported by the earlier full sweep, excluding the WS-08
-failure above:
+These cases were reported by the earlier full sweep:
 
-* **Imported-type failures (3):** `imports_params_def_enum_imported` did not
-  expose the expected `two.pet_1_param` field. `opaque_external_type` and
-  `type_ternary_opaque` failed with a nil `_tree` while constructing
-  `HelloWorld`.
 * **UTF-16 decoding unsupported by the Lua runtime (6):**
   `str_encodings_utf16`, `str_pad_term_utf16`, and `term_strz_utf16_v1`
   through `term_strz_utf16_v4` reported that UTF-16BE/LE encodings are
@@ -102,8 +80,6 @@ failure above:
   `process_custom_no_args`, `process_repeat_usertype_dynarg_custom`, and
   `process_term_struct` require custom Lua modules not present in the test
   environment.
-* **Other Lua runtime abort (1):** `process_coerce_switch` produced
-  Wireshark's `exception stack mismatch` critical error while dissecting.
 
 For test generation and execution instructions, see
 [`wireshark-testing.md`](wireshark-testing.md).
