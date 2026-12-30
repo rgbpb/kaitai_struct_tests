@@ -17,45 +17,13 @@ after later changes.
   not represented in the PDML tree, so the current tree-based helper cannot
   verify those assertions.
 
-## `ks-debug` prevents EOF-error tests from parsing
-
-The following cases set `ks-debug: true` and fail to report the expected
-end-of-stream error:
-
-* `eof_exception_bits_be`
-* `eof_exception_bits_be2`
-* `eof_exception_bits_le`
-* `eof_exception_bits_le2`
-
-Debug mode disables automatic parsing, but the generated Wireshark
-`proto.dissector` only constructs the top-level object and does not explicitly
-call `_read()`. The dissector therefore adds an empty protocol subtree without
-reading the fixture; the EOF condition is never reached. This is a
-Wireshark-target code-generation limitation, not a permissive bit-reader EOF
-check. If parsing were invoked, the first 7- or 8-bit field consumes one byte,
-then the 17-bit read needs three bytes while only two remain.
-`TVBStream:read` returns the available bytes, and the shared runtime's
-[`_read_bytes_not_aligned`](../runtime/lua/kaitaistruct.lua) raises when fewer
-bytes are returned than requested.
-
-The corresponding schemas are
-[`eof_exception_bits_be.ksy`](formats/eof_exception_bits_be.ksy),
-[`eof_exception_bits_be2.ksy`](formats/eof_exception_bits_be2.ksy),
-[`eof_exception_bits_le.ksy`](formats/eof_exception_bits_le.ksy), and
-[`eof_exception_bits_le2.ksy`](formats/eof_exception_bits_le2.ksy).
-
 ## Other observed assertion failures
 
 These failures were reported by the earlier full sweep:
 
-* **Expected fields or subtrees are absent (17):** `debug_0`,
-  `debug_array_user`, `debug_array_user_current_excluded`,
-  `debug_array_user_eof_exception`, `debug_enum_name`, `debug_switch_user`,
-  `enum_import_literals`, `expr_io_eof_bits`, `instance_io_user`,
-  `nested_type_param`, `params_pass_array_int`, `params_pass_array_str`,
-  `params_pass_array_struct`, `params_pass_array_usertype`,
-  `params_pass_struct`, `switch_manual_int_size`, and
-  `switch_manual_int_size_eos`.
+* **Expected fields or subtrees are absent (1):** `instance_io_user`
+  (`Entry.name` uses `io: _root.strings._io`, which is still `nil` when
+  `entries` is parsed).
 * **Padding or terminator byte differs from the KST expectation (4):**
   `bytes_pad_term_equal`, `str_eos_pad_term_equal`, `str_pad_term_equal`, and
   `struct_pad_term_equal` omit the expected final `.` byte or character.
